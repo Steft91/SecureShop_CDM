@@ -7,7 +7,7 @@
 
 ## 1. Fragmentos seleccionados y etiquetado manual
 
-Se escribieron 10 fragmentos nuevos en 4 lenguajes. Ninguno aparece en el dataset de entrenamiento. Los 5 seguros son la versión corregida de los 5 vulnerables, para comprobar si el modelo distingue el patrón inseguro del seguro y no solo el tema.
+Se escribieron 10 fragmentos nuevos en 4 lenguajes. Ninguno aparece en el dataset de entrenamiento. Cada fragmento seguro (6–10) mitiga la misma vulnerabilidad que su par (1–5), pero con **otra API o librería** y, en dos casos, en otro lenguaje: ORM en lugar de SQL a mano, `htmlspecialchars` en PHP para el XSS, `execFile` de Node.js para el comando, `Path.normalize()` de Java NIO para la ruta y `yaml.safe_load` para la deserialización. Así se comprueba si el modelo reconoce una mitigación que no vio al entrenar, y no solo si recuerda las plantillas seguras.
 
 | N.º | Tipo | Lenguaje | Código | Etiqueta | Justificación |
 |---:|---|---|---|---|---|
@@ -16,11 +16,11 @@ Se escribieron 10 fragmentos nuevos en 4 lenguajes. Ninguno aparece en el datase
 | 3 | Command Injection | PHP | ``$out = shell_exec("ping -c 4 " . $_GET['host']);`` | vulnerable | `host=8.8.8.8;rm -rf /` ejecuta comandos arbitrarios. |
 | 4 | Path Traversal | Java | ``File report = new File("/srv/reports/" + request.getParameter("name")); …`` | vulnerable | `name=../../etc/passwd` lee archivos fuera del directorio. |
 | 5 | Deserialización insegura | Python | ``session = pickle.loads(base64.b64decode(request.cookies.get('session')))`` | vulnerable | `pickle` ejecuta código al deserializar: RCE con una cookie manipulada. |
-| 6 | Consulta parametrizada | Java | ``PreparedStatement ps = conn.prepareStatement("… WHERE customer_id = ?"); ps.setInt(1, customerId);`` | seguro | Parámetro enlazado; la entrada nunca se interpreta como SQL. |
-| 7 | Salida con textContent | JavaScript | ``commentBox.textContent = params.get('comment');`` | seguro | `textContent` no interpreta HTML. |
-| 8 | Comando sin shell | Python | ``subprocess.run(["ping", "-c", "4", host], shell=False, check=True, timeout=10)`` | seguro | Argumentos como lista y sin shell; `;` y `\|` no se interpretan. |
-| 9 | Ruta validada | Python | ``full = os.path.realpath(os.path.join(BASE_DIR, name)); if not full.startswith(BASE_DIR + os.sep): abort(403)`` | seguro | Normaliza la ruta y verifica que quede dentro del directorio base. |
-| 10 | Deserialización con JSON | Python | ``payload = json.loads(request.get_data(as_text=True))`` | seguro | JSON solo produce datos; no puede ejecutar código. |
+| 6 | Consulta con ORM | Python | ``orders = Order.objects.filter(customer_id=int(request.args['id']))`` | seguro | El ORM genera una consulta parametrizada y el valor se convierte a `int`. |
+| 7 | Salida escapada | PHP | ``echo '<p>' . htmlspecialchars($_GET['comment'], ENT_QUOTES, 'UTF-8') . '</p>';`` | seguro | `htmlspecialchars` convierte `< > " ' &` en entidades; no se ejecutan etiquetas. |
+| 8 | Comando con `execFile` | JavaScript | ``execFile('ping', ['-c', '4', host], { timeout: 10000 }, callback);`` | seguro | Ejecuta el binario con argumentos en arreglo, sin shell; `;` y `\|` no se interpretan. |
+| 9 | Ruta normalizada | Java | ``Path p = BASE.resolve(request.getParameter("name")).normalize(); if (!p.startsWith(BASE)) throw new SecurityException(…);`` | seguro | `normalize()` elimina `../` y `startsWith(BASE)` rechaza rutas fuera del directorio base. |
+| 10 | Carga YAML segura | Python | ``config = yaml.safe_load(request.files['config'].read())`` | seguro | `safe_load` solo construye tipos básicos; no instancia objetos ni ejecuta código. |
 
 ## 2. Evaluación con el modelo del notebook
 
@@ -33,15 +33,15 @@ Se escribieron 10 fragmentos nuevos en 4 lenguajes. Ninguno aparece en el datase
 | 3 | Command Injection | vulnerable | vulnerable | 0.1901 | 0.8099 | Sí |
 | 4 | Path Traversal | vulnerable | seguro | 0.8617 | 0.1383 | **No** |
 | 5 | Deserialización insegura | vulnerable | seguro | 0.9024 | 0.0976 | **No** |
-| 6 | Consulta parametrizada | seguro | seguro | 0.9455 | 0.0545 | Sí |
-| 7 | Salida con textContent | seguro | seguro | 0.8753 | 0.1247 | Sí |
-| 8 | Comando sin shell | seguro | seguro | 0.8743 | 0.1257 | Sí |
-| 9 | Ruta validada | seguro | seguro | 0.9840 | 0.0160 | Sí |
-| 10 | Deserialización con JSON | seguro | seguro | 0.9791 | 0.0209 | Sí |
+| 6 | Consulta con ORM | seguro | seguro | 0.8104 | 0.1896 | Sí |
+| 7 | Salida escapada (`htmlspecialchars`) | seguro | vulnerable | 0.1327 | 0.8673 | **No** |
+| 8 | Comando con `execFile` | seguro | vulnerable | 0.0527 | 0.9473 | **No** |
+| 9 | Ruta normalizada | seguro | seguro | 0.9408 | 0.0592 | Sí |
+| 10 | Carga YAML segura | seguro | seguro | 0.8173 | 0.1827 | Sí |
 
-**Aciertos: 7/10 (70 %).** Recall de `vulnerable` = 0.40; precision de `vulnerable` = 1.00.
+**Aciertos: 5/10 (50 %).** Recall de `vulnerable` = 0.40; precision de `vulnerable` = 0.50; recall de `seguro` = 0.60.
 
-Aunque en el notebook este modelo obtiene **accuracy = 1.0** en su conjunto de prueba, con código nuevo detecta solo 2 de 5 vulnerabilidades.
+Aunque en el notebook este modelo obtiene **accuracy = 1.0** en su conjunto de prueba, con código nuevo detecta solo 2 de 5 vulnerabilidades y además marca como vulnerables 2 de los 5 fragmentos seguros. En la práctica, su resultado equivale a lanzar una moneda.
 
 ### 2.2 Modelo mejorado (ver sección 5)
 
@@ -52,13 +52,13 @@ Aunque en el notebook este modelo obtiene **accuracy = 1.0** en su conjunto de p
 | 3 | Command Injection | vulnerable | vulnerable | 0.3693 | 0.6307 | Sí |
 | 4 | Path Traversal | vulnerable | vulnerable | 0.2780 | 0.7220 | Sí |
 | 5 | Deserialización insegura | vulnerable | vulnerable | 0.1959 | 0.8041 | Sí |
-| 6 | Consulta parametrizada | seguro | seguro | 0.6151 | 0.3849 | Sí |
-| 7 | Salida con textContent | seguro | seguro | 0.6810 | 0.3190 | Sí |
-| 8 | Comando sin shell | seguro | seguro | 0.5523 | 0.4477 | Sí |
-| 9 | Ruta validada | seguro | seguro | 0.8515 | 0.1485 | Sí |
-| 10 | Deserialización con JSON | seguro | vulnerable | 0.2580 | 0.7420 | **No** |
+| 6 | Consulta con ORM | seguro | vulnerable | 0.2840 | 0.7160 | **No** |
+| 7 | Salida escapada (`htmlspecialchars`) | seguro | vulnerable | 0.3304 | 0.6696 | **No** |
+| 8 | Comando con `execFile` | seguro | seguro | 0.5155 | 0.4845 | Sí |
+| 9 | Ruta normalizada | seguro | seguro | 0.5472 | 0.4528 | Sí |
+| 10 | Carga YAML segura | seguro | vulnerable | 0.4095 | 0.5905 | **No** |
 
-**Aciertos: 9/10 (90 %).** Recall de `vulnerable` = 1.00; precision de `vulnerable` = 0.83.
+**Aciertos: 7/10 (70 %).** Recall de `vulnerable` = 1.00; precision de `vulnerable` = 0.625; recall de `seguro` = 0.40.
 
 ## 3. Explicabilidad con LIME
 
@@ -112,29 +112,51 @@ Se explicaron 3 fragmentos vulnerables que el modelo mejorado clasificó como `v
 
 - **Tokens hacia `vulnerable`:** `request`, `get`, `loads` y `pickle`.
 - **¿Coincide con el riesgo real?** En parte. `pickle` + `loads` sobre datos de `request.cookies` es exactamente el riesgo, pero `request` pesa más que `pickle`, cuando el peligro real es `pickle`. `cookies`, que es la fuente concreta, apenas cuenta.
-- **¿Vulnerabilidad real o palabras sospechosas?** El falso positivo del fragmento 10 lo confirma: el modelo depende de `request` y `loads` más que de `pickle`.
+- **¿Vulnerabilidad real o palabras sospechosas?** Los falsos positivos de la sección 3.4 lo confirman: el modelo depende de `request` más que de `pickle`. Con `yaml.safe_load(request…)` también se inclina hacia `vulnerable` solo por `request` (+0.227).
 - **Revisión manual:** el uso de `pickle.loads` sobre cualquier dato externo. Debería sustituirse por JSON o por datos firmados (HMAC).
 
 ### 3.4 LIME complementario (casos de error)
 
-- **Falso positivo del modelo mejorado (fragmento 10, `json.loads(request…)`):** `request` (+0.234) y `loads` (+0.110) dominan, y `json` casi no cuenta (−0.006). El modelo aprendió “`request` + `loads` ⇒ vulnerable” a partir de la plantilla `pickle.loads(request.data)`.
-- **Falso negativo del modelo original (fragmento 1):** todos los tokens con peso relevante empujan hacia `seguro` (`id` −0.160, `cursor` −0.101, `SELECT` −0.095, `FROM` −0.094). Ese modelo asocia el vocabulario SQL con la clase segura (ver sección 4).
+**Falsos positivos del modelo mejorado.** Los tres siguen el mismo patrón: la *fuente* de entrada empuja hacia `vulnerable` y la *mitigación* casi no cuenta.
+
+| Fragmento | P(vuln) | Hacia `vulnerable` | Mitigación (peso) |
+|---|---:|---|---|
+| 6 — ORM | 0.716 | `request` +0.231, `args` +0.103, `customer_id` +0.033 | `filter` −0.010, `int` −0.005 |
+| 7 — `htmlspecialchars` | 0.670 | `$_GET` +0.040 | `htmlspecialchars` **+0.011** (empuja hacia el lado equivocado) |
+| 10 — `yaml.safe_load` | 0.590 | `request` +0.227, `read` +0.045 | `safe_load` −0.054 |
+
+El modelo aprendió que la presencia de `request` o `$_GET` indica vulnerabilidad. Como nunca vio `int()`, `htmlspecialchars` ni `safe_load` en la clase segura, no puede usarlos para compensar. En el caso de `htmlspecialchars` incluso suma hacia `vulnerable`, porque sus n-gramas de caracteres se parecen a `html` e `innerHTML`.
+
+**Falso positivo del modelo original (fragmento 8, `execFile`, P = 0.947).** Aquí LIME **no explica nada**: todas las palabras pesan menos de 0.004. El explicador separa el texto por símbolos, y lo que decide esta predicción son justamente los símbolos. Para comprobarlo se agregó al notebook una prueba de sensibilidad:
+
+| Variante del fragmento | P(vulnerable), modelo original |
+|---|---:|
+| `execFile('ping', ['-c', '4', host], { timeout: 10000 }, callback);` | 0.947 |
+| sin comillas simples | **0.095** |
+| sin corchetes (con comillas) | 0.956 |
+| `echo '<p>' . htmlspecialchars($_GET['comment'], …) . '</p>';` (fragmento 7) | 0.867 |
+| fragmento 7 sin comillas simples | **0.262** |
+
+Las **comillas simples** explican los dos falsos positivos del original. Los ejemplos vulnerables con los que se entrenó tienen formato de lista de Python (`["cursor.execute('SELECT", '*', 'FROM', …]`), lleno de `'`, mientras que los seguros sintéticos casi no tienen comillas sueltas. Para el modelo, cualquier fragmento con muchas cadenas entre comillas simples parece vulnerable.
+
+**Falso negativo del modelo original (fragmento 1).** Todos los tokens con peso relevante empujan hacia `seguro` (`id` −0.159, `cursor` −0.100, `SELECT` −0.094, `FROM` −0.094). Ese modelo asocia el vocabulario SQL con la clase segura (ver sección 4).
 
 ## 4. Análisis de errores
 
 | Modelo | Falsos positivos | Falsos negativos |
 |---|---|---|
-| Original | 0 | 3 (n.º 1 SQLi, n.º 4 Path Traversal, n.º 5 pickle) |
-| Mejorado | 1 (n.º 10 `json.loads`) | 0 |
+| Original | 2 (n.º 7 `htmlspecialchars`, n.º 8 `execFile`) | 3 (n.º 1 SQLi, n.º 4 Path Traversal, n.º 5 pickle) |
+| Mejorado | 3 (n.º 6 ORM, n.º 7 `htmlspecialchars`, n.º 10 `yaml.safe_load`) | 0 |
 
-**Causas de los falsos negativos del modelo original.** Se identificaron revisando el notebook (celda *Diagnóstico*):
+**Causas de los errores del modelo original.** Se identificaron revisando el notebook (celda *Diagnóstico*) y con la prueba de sensibilidad:
 
 1. **Se entrenó con la columna equivocada.** La heurística `guess_code_column` eligió `Preprocessed Tokens`, que contiene texto como `["cursor.execute('SELECT", '*', 'FROM', …]`, en lugar de `Code Snippet`. Los ejemplos vulnerables tienen formato de lista de Python y los seguros formato de código: el modelo aprende a distinguir **formatos**, no vulnerabilidades.
 2. **Fuga de información.** Cada ejemplo seguro termina en `# safe_example_N`. Ese token solo existe en una clase, y eso explica el accuracy de 1.0 en el conjunto de prueba, que es engañoso.
 3. **Poca variedad.** El CSV tiene 1000 filas pero solo **10 fragmentos únicos**, y solo de SQLi y XSS. Path Traversal y deserialización nunca se vieron, de ahí los FN n.º 4 y 5.
 4. **Patrones superficiales e invertidos.** Los seguros sintéticos contienen `cursor.execute('SELECT … ?')` en texto plano, de modo que `cursor`, `SELECT` y `FROM` empujan hacia `seguro`. Una SQLi escrita con f-string (n.º 1) cae del lado seguro.
+5. **Las comillas simples como atajo.** Es consecuencia directa del punto 1 y la causa de los dos falsos positivos: `execFile` y `htmlspecialchars` tienen muchas cadenas entre `'…'`, igual que la lista de tokens de los vulnerables. Sin comillas, sus probabilidades bajan de 0.95 a 0.10 y de 0.87 a 0.26.
 
-**Causa del falso positivo del modelo mejorado.** La vulnerabilidad depende del contexto y no solo del texto: `json.loads` y `pickle.loads` comparten casi todos los tokens (`loads`, `request`, `get`), y lo único que los diferencia es el nombre del módulo. Con solo un ejemplo de cada tipo, el modelo no puede aprender esa diferencia.
+**Causa de los falsos positivos del modelo mejorado.** El modelo detecta fuentes de entrada, pero no reconoce mitigaciones que nunca vio. Sus 10 ejemplos seguros solo cubren consultas con `?`, `textContent`, `sanitize`, `DOMPurify`, `subprocess.run([...])`, `basename`, `bcrypt` y `has_permission`. El ORM, `htmlspecialchars` y `safe_load` le resultan desconocidos, así que solo le queda la señal de `request`/`$_GET`. Los dos seguros que sí acertó (`execFile` y `Path.normalize()`) quedaron muy cerca del umbral (0.48 y 0.45).
 
 ## 5. Propuesta de mejora (implementada)
 
@@ -147,13 +169,14 @@ Se explicaron 3 fragmentos vulnerables que el modelo mejorado clasificó como `v
 | 5 | Combinar TF-IDF de palabras (1–2 gramas) con TF-IDF de **caracteres** (`char_wb`, 2–5 gramas) | Generalizar entre lenguajes y variantes (`shell_exec` ≈ `shell=True`, `$_GET` ≈ `get`). |
 | 6 | Regresión Logística con `C=10` y `class_weight="balanced"` | Con solo 30 ejemplos únicos, la regularización por defecto deja todas las probabilidades cerca de 0.5. |
 
-**Resultado:** el recall de `vulnerable` pasa de 0.40 a 1.00 en los fragmentos nuevos, y el accuracy de 70 % a 90 %.
+**Resultado:** en los fragmentos nuevos, el recall de `vulnerable` pasa de 0.40 a 1.00 y el accuracy de 50 % a 70 %. El costo está en la precision: 3 de los 5 fragmentos seguros se marcan como vulnerables.
 
-**Advertencia honesta:** la validación cruzada del modelo mejorado sobre sus 30 ejemplos únicos da un **F1-macro ≈ 0.43 ± 0.10**. Esa cifra es baja, pero es una estimación más realista que el 1.0 del notebook original. El 9/10 sobre solo 10 fragmentos no es estadísticamente concluyente. La mejora corrige errores metodológicos, pero el cuello de botella sigue siendo el dataset.
+**Advertencia honesta:** la validación cruzada del modelo mejorado sobre sus 30 ejemplos únicos da un **F1-macro ≈ 0.43 ± 0.10**. Esa cifra es baja, pero es una estimación más realista que el 1.0 del notebook original. El 7/10 sobre solo 10 fragmentos no es estadísticamente concluyente. La mejora corrige errores metodológicos y elimina los falsos negativos, que son el error más grave en seguridad, pero el cuello de botella sigue siendo el dataset: sin ejemplos seguros variados, el modelo no aprende a reconocer una mitigación.
 
 **Mejoras siguientes recomendadas:**
 
-- **Datos reales:** usar datasets con pares vulnerable/corregido (Big-Vul, CVEfixes, Juliet Test Suite) y separar train/test por proyecto para evitar fugas.
+- **Datos reales:** usar datasets con pares vulnerable/corregido (Big-Vul, CVEfixes, Juliet Test Suite) que incluyan mitigaciones variadas (ORM, escape de salida, listas de argumentos, cargadores seguros) y separar train/test por proyecto para evitar fugas.
+- **Normalizar el formato** de ambas clases (literales de cadena, comillas) para que el modelo no use la sintaxis como atajo.
 - **Representación semántica:** usar modelos de código preentrenados (CodeBERT, UniXcoder) o representaciones del AST y del flujo de datos, en lugar de bolsa de tokens.
 - **Modelo híbrido:** combinar el clasificador con análisis estático (Semgrep, Bandit, CodeQL), que rastrea el flujo fuente→sumidero. El modelo serviría para priorizar y el analizador estático para confirmar.
 - **Separar por tipo de vulnerabilidad (CWE)** para medir el desempeño por categoría.
@@ -161,18 +184,18 @@ Se explicaron 3 fragmentos vulnerables que el modelo mejorado clasificó como `v
 ## 6. Respuestas a las preguntas guía
 
 - **¿Qué vulnerabilidad fue más fácil de detectar?** XSS con `innerHTML` y Command Injection: ambos modelos los detectaron. XSS tiene la mayor confianza (0.76 y 0.84) porque es uno de los dos tipos presentes en Kaggle.
-- **¿Qué fragmentos confundieron al modelo?** La SQLi con f-string, Path Traversal y pickle confundieron al original. `json.loads(request…)` confundió al mejorado. La consulta parametrizada (0.38) y el comando sin shell (0.45) quedaron cerca del umbral.
-- **¿Qué tokens llevaron a predecir `vulnerable`?** Fuentes de entrada (`request`, `args`, `$_GET`, `get`) y sumideros (`shell_exec`, `pickle`, `loads`, `innerHTML`).
-- **¿Fueron razonables las explicaciones de LIME?** Parcialmente. Señalan fuentes y sumideros plausibles, pero también muestran que el modelo no ve la relación entre ambos y que da pesos negativos a tokens como `cursor`/`execute` por artefactos del dataset. LIME fue más útil para encontrar los defectos del modelo que para justificar sus aciertos.
-- **¿Qué riesgos tiene usarlo sin revisión humana?** Los falsos negativos dan una falsa sensación de seguridad: el modelo original dejó pasar 3 de 5 vulnerabilidades, incluida una RCE con pickle. Los falsos positivos generan fatiga de alertas. Además, un atacante podría evadirlo renombrando variables (por ejemplo, evitando la palabra `request`).
-- **¿Cómo mejorar el dataset?** Con código real, ambas clases provenientes de la misma fuente, pares vulnerable/corregido, más tipos de CWE y lenguajes, sin duplicados ni marcas que delaten la clase, y con separación train/test por proyecto.
+- **¿Qué fragmentos confundieron al modelo?** Al original lo confundieron la SQLi con f-string, Path Traversal y pickle (falsos negativos), y `execFile` y `htmlspecialchars` (falsos positivos). Al mejorado lo confundieron el ORM, `htmlspecialchars` y `yaml.safe_load`. `execFile` (0.48) y `Path.normalize()` (0.45) los clasificó bien, pero quedaron casi en el umbral.
+- **¿Qué tokens llevaron a predecir `vulnerable`?** Las fuentes de entrada (`request`, `args`, `$_GET`, `get`) y los sumideros (`shell_exec`, `pickle`, `loads`, `innerHTML`). En el modelo original también pesan las comillas simples, que LIME no muestra.
+- **¿Fueron razonables las explicaciones de LIME?** Parcialmente. Señalan fuentes y sumideros plausibles, pero muestran que el modelo no ve la relación entre ambos ni reconoce mitigaciones (`safe_load`, `int` y `htmlspecialchars` casi no pesan). En el falso positivo de `execFile`, LIME no explicó nada, porque la decisión dependía de símbolos que su tokenización descarta. Fue más útil para encontrar los defectos del modelo que para justificar sus aciertos, y no reemplaza una prueba de sensibilidad.
+- **¿Qué riesgos tiene usarlo sin revisión humana?** Los falsos negativos dan una falsa sensación de seguridad: el modelo original dejó pasar 3 de 5 vulnerabilidades, incluida una RCE con pickle. Los falsos positivos generan fatiga de alertas y penalizan justamente al código que aplica bien las defensas (`htmlspecialchars`, `safe_load`). Además, un atacante podría evadirlo renombrando variables (por ejemplo, evitando la palabra `request`) o cambiando el estilo de las comillas.
+- **¿Cómo mejorar el dataset?** Con código real, con ambas clases de la misma fuente y en el mismo formato, pares vulnerable/corregido con mitigaciones variadas, más tipos de CWE y lenguajes, sin duplicados ni marcas que delaten la clase, y con separación train/test por proyecto.
 
 ## 7. Conclusión
 
 El enfoque TF-IDF + clasificador + LIME es útil como herramienta **educativa y de priorización**. Es rápido, interpretable y, con datos limpios, reconoce fuentes y sumideros típicos. Sus limitaciones también quedaron claras:
 
 1. Evalúa texto, no semántica. No sabe si la entrada está validada ni si `json` es distinto de `pickle`.
-2. Su calidad depende por completo del dataset. El accuracy de 1.0 del notebook escondía un modelo que detectaba solo 40 % de las vulnerabilidades nuevas.
-3. LIME sirve sobre todo para auditar el modelo: permitió descubrir el uso de la columna equivocada y los atajos aprendidos.
+2. Su calidad depende por completo del dataset. El accuracy de 1.0 del notebook escondía un modelo que detectaba solo 40 % de las vulnerabilidades nuevas y que, frente a código seguro con APIs desconocidas, acertaba la mitad de las veces.
+3. LIME sirve sobre todo para auditar el modelo: permitió descubrir el uso de la columna equivocada y los atajos aprendidos. También tiene puntos ciegos: no detectó el atajo de las comillas, que solo apareció con una prueba de sensibilidad.
 
 Un detector así no debe reemplazar la revisión humana, las pruebas de seguridad ni las herramientas de análisis estático y dinámico. Su lugar es como un filtro previo cuyos resultados siempre revisa una persona.
